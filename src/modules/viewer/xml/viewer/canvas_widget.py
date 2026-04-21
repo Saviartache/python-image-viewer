@@ -302,13 +302,13 @@ class CanvasWidget(QWidget):
 
         for field in self.fields:
             xpath = field.get("xpath", "")
-            field_name = field.get("name", "")
+            cache_key = id(field)
 
             if not xpath:
                 continue
 
             if not xpath.startswith(".") and not xpath.startswith("/"):
-                self.field_values_cache[field_name] = xpath
+                self.field_values_cache[cache_key] = xpath
                 continue
 
             try:
@@ -317,13 +317,13 @@ class CanvasWidget(QWidget):
                     self.xml_file_path, xpath, context
                 )
                 if value:
-                    self.field_values_cache[field_name] = str(value)
+                    self.field_values_cache[cache_key] = str(value)
             except Exception as e:
                 pass
 
     def _get_field_value(self, field: Dict[str, Any]) -> Optional[str]:
-        field_name = field.get("name", "")
-        return self.field_values_cache.get(field_name)
+        cache_key = id(field)
+        return self.field_values_cache.get(cache_key)
 
     def show_message(self, title: str, message: str):
         self.message_title = title

@@ -20,7 +20,10 @@ class Environment:
 
     @staticmethod
     def get_bool(key: str, default: bool = False) -> bool:
-        value = os.getenv(key, "").lower()
+        val = os.getenv(key)
+        if val is None:
+            return default
+        value = val.lower()
         return value in ("1", "true", "yes", "on")
 
     @staticmethod
@@ -61,6 +64,10 @@ class Environment:
     @property
     def max_workers(self) -> int:
         return self.get_int("MAX_WORKERS", 4)
+
+    @property
+    def start_with_main_window(self) -> bool:
+        return self.get_bool("START_WITH_MAIN_WINDOW", True)
 
     @property
     def temp_dir_override(self) -> Optional[str]:

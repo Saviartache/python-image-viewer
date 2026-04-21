@@ -1,3 +1,4 @@
+import sys
 import os
 from typing import Optional
 
@@ -9,8 +10,15 @@ from PyQt6.QtGui import (
 
 
 def get_resource_path(relative_path: str) -> str:
-    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    """Get absolute path to resource, works for dev and for PyInstaller"""
+    if hasattr(sys, '_MEIPASS'):
+        return os.path.join(sys._MEIPASS, "assets", relative_path)
+    
+    # In dev, we are in src/infrastructure/resources.py
+    # We need to go up to project root: src/infrastructure -> src -> root
+    base_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     return os.path.join(base_dir, "assets", relative_path)
+
 
 
 def _create_default_icon_pixmap(size: int = 64) -> QPixmap:

@@ -5,7 +5,7 @@
 
 import sys
 
-from PyQt6.QtCore import QObject
+from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import QApplication
 
@@ -85,12 +85,40 @@ def cleanup_resources(tray_manager, app):
 
 class ApplicationController(QObject):
     """Главный контроллер приложения."""
+    show_main_window_signal = pyqtSignal()
 
     def __init__(self, app):
         super().__init__()
         self.app = app
-        self.app.setQuitOnLastWindowClosed(False)
+        from config.environment import env
+        self.app.setQuitOnLastWindowClosed(env.start_with_main_window)
         self.tray_manager = None
+        self.viewer = None
+        self.hotkey_listener = None
+        self.show_main_window_signal.connect(self.show_viewer)
+        self._setup_global_hotkey()
+
+    def _setup_global_hotkey(self):
+        try:
+            from pynput import keyboard
+
+            def on_activate_h():
+                self.show_main_window_signal.emit()
+
+            self.hotkey_listener = keyboard.GlobalHotKeys({
+                '<ctrl>+<alt>+s': on_activate_h
+            })
+            self.hotkey_listener.start()
+        except ImportError:
+            pass
+
+    def show_viewer(self):
+        if self.viewer is None or not self.viewer.isVisible():
+            self.viewer = run_viewer()
+        else:
+            self.viewer.activateWindow()
+            self.viewer.raise_()
+            self.viewer.showNormal()
 
     def start(self):
         """Инициализация и запуск приложения."""
@@ -102,13 +130,22 @@ class ApplicationController(QObject):
         app_icon = get_app_icon()
         self.app.setWindowIcon(app_icon)
 
-        # Настройка трея
-        self.tray_manager = create_tray(app_icon, self)
+        from config.environment import env
+        if env.start_with_main_window:
+            self.viewer = run_viewer()
+        else:
+            # Настройка трея
+            self.tray_manager = create_tray(app_icon, self)
 
         self.app.aboutToQuit.connect(self.cleanup)
 
     def cleanup(self):
         """Очистка ресурсов."""
+        if self.hotkey_listener:
+            try:
+                self.hotkey_listener.stop()
+            except Exception:
+                pass
         cleanup_resources(self.tray_manager, self.app)
         self.tray_manager = None
 

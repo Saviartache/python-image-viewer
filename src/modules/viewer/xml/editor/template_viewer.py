@@ -258,8 +258,9 @@ class TemplateViewerWidget(QScrollArea):
             self.fields[index]["height"] = height
 
     def _on_field_deleted(self, index: int):
-        if 0 <= index < len(self.fields):
-            self.fields.pop(index)
+        # Fields are already removed by the canvas (same list reference),
+        # so we just need to sync our state without double-popping.
+        pass
 
     def scroll_to_field(self, field_index: int):
         if 0 <= field_index < len(self.fields):

@@ -1,4 +1,5 @@
 import os
+import webbrowser
 from typing import Any, Dict
 
 from PyQt6.QtCore import QPoint, Qt
@@ -158,6 +159,47 @@ class PDFTemplateEditor(QDialog):
         if self.template_viewer and self.template_viewer.canvas:
             self.template_viewer.canvas.set_xml_data(self.xml_file_path, self.xml_data)
 
+    @staticmethod
+    def _get_parent_hint(result: Dict[str, Any]) -> str:
+        """Extract short parent context for display, e.g. 'Подписант' or 'Пациент'."""
+        context = result.get("context", {})
+        parent_tag = context.get("parent_tag", "")
+        if parent_tag:
+            sibling_index = context.get("sibling_index", 0)
+            siblings_exist = sibling_index > 0
+            if siblings_exist:
+                return f"{parent_tag}[{sibling_index + 1}]"
+            return parent_tag
+        return ""
+
+    @staticmethod
+    def _format_result_display(result: Dict[str, Any]) -> str:
+        """Build display string for a search result item with parent context."""
+        tag = result.get("tag", "Unknown")
+        parent_hint = PDFTemplateEditor._get_parent_hint(result)
+
+        if result.get("attribute"):
+            attr_name = result.get("attribute", "")
+            attr_value = result.get("value", "")
+            display_text = f"{attr_name}={attr_value[:40]}"
+        elif result.get("attributes"):
+            attrs = result.get("attributes", {})
+            if attrs:
+                attr_list = []
+                for k, v in list(attrs.items())[:3]:
+                    attr_list.append(f"{k}={v[:20]}")
+                display_text = ", ".join(attr_list)
+                if len(attrs) > 3:
+                    display_text += f" (+{len(attrs) - 3})"
+            else:
+                display_text = result.get("text", "нет текста")[:40] or "нет текста"
+        else:
+            display_text = result.get("text", "нет текста")[:40] or "нет текста"
+
+        if parent_hint:
+            return f"{parent_hint}/{tag}: {display_text}"
+        return f"{tag}: {display_text}"
+
     def _load_all_xml_elements(self):
         if not self.xml_file_path or not os.path.exists(self.xml_file_path):
             return
@@ -166,27 +208,7 @@ class PDFTemplateEditor(QDialog):
         self.search_results.clear()
 
         for result in results[:100]:
-            tag = result.get("tag", "Unknown")
-
-            if result.get("attribute"):
-                attr_name = result.get("attribute", "")
-                attr_value = result.get("value", "")
-                display_text = f"{attr_name}={attr_value[:40]}"
-            elif result.get("attributes"):
-                attrs = result.get("attributes", {})
-                if attrs:
-                    attr_list = []
-                    for k, v in list(attrs.items())[:3]:
-                        attr_list.append(f"{k}={v[:20]}")
-                    display_text = ", ".join(attr_list)
-                    if len(attrs) > 3:
-                        display_text += f" (+{len(attrs) - 3})"
-                else:
-                    display_text = result.get("text", "нет текста")[:40] or "нет текста"
-            else:
-                display_text = result.get("text", "нет текста")[:40] or "нет текста"
-
-            item_text = f"{tag}: {display_text}"
+            item_text = self._format_result_display(result)
             item = QListWidgetItem(item_text)
             item.setData(Qt.ItemDataRole.UserRole, result)
             self.search_results.addItem(item)
@@ -240,27 +262,7 @@ class PDFTemplateEditor(QDialog):
             pass
 
         for result in results[:100]:
-            tag = result.get("tag", "Unknown")
-
-            if result.get("attribute"):
-                attr_name = result.get("attribute", "")
-                attr_value = result.get("value", "")
-                display_text = f"{attr_name}={attr_value[:40]}"
-            elif result.get("attributes"):
-                attrs = result.get("attributes", {})
-                if attrs:
-                    attr_list = []
-                    for k, v in list(attrs.items())[:3]:
-                        attr_list.append(f"{k}={v[:20]}")
-                    display_text = ", ".join(attr_list)
-                    if len(attrs) > 3:
-                        display_text += f" (+{len(attrs) - 3})"
-                else:
-                    display_text = result.get("text", "нет текста")[:40] or "нет текста"
-            else:
-                display_text = result.get("text", "нет текста")[:40] or "нет текста"
-
-            item_text = f"{tag}: {display_text}"
+            item_text = self._format_result_display(result)
             item = QListWidgetItem(item_text)
             item.setData(Qt.ItemDataRole.UserRole, result)
             self.search_results.addItem(item)
@@ -306,17 +308,33 @@ class PDFTemplateEditor(QDialog):
                 field["context"] = context
 
             self._update_fields_list()
+            self.template_viewer.canvas.set_fields(self.fields)
             self.template_viewer.canvas.update()
 
     def _add_field_from_xpath(self, result: Dict[str, Any]):
         xpath = result.get("path", "")
         tag = result.get("tag", "Field")
         attr_name = result.get("attribute", "")
+        parent_hint = self._get_parent_hint(result)
 
         if attr_name:
-            field_name = f"{tag}_{attr_name}"
+            base_name = f"{tag}_{attr_name}"
         else:
-            field_name = tag
+            base_name = tag
+
+        # Include parent context to disambiguate duplicate tags
+        if parent_hint:
+            field_name = f"{parent_hint}_{base_name}"
+        else:
+            field_name = base_name
+
+        # Ensure unique name if same name already exists
+        existing_names = {f.get("name", "") for f in self.fields}
+        if field_name in existing_names:
+            counter = 2
+            while f"{field_name}_{counter}" in existing_names:
+                counter += 1
+            field_name = f"{field_name}_{counter}"
 
         field = {
             "name": field_name,
@@ -376,9 +394,9 @@ class PDFTemplateEditor(QDialog):
         self._update_fields_list()
 
     def _on_field_deleted(self, index: int):
-        if 0 <= index < len(self.fields):
-            self.fields.pop(index)
-            self._update_fields_list()
+        # Fields are already removed by the canvas and synced via _on_fields_changed,
+        # so just update the UI list without double-popping.
+        self._update_fields_list()
 
     def _on_field_context_menu(self, field_index: int, x: int, y: int):
         if field_index < 0 or field_index >= len(self.fields):
@@ -489,18 +507,7 @@ class PDFTemplateEditor(QDialog):
                     self.xml_file_path, search_text
                 )
                 for result in results:
-                    tag = result.get("tag", "")
-                    attr_name = result.get("attribute", "")
-                    value = result.get("value", "")
-
-                    if attr_name:
-                        display_text = f"{tag}.{attr_name} = {value}"
-                    elif value:
-                        display_text = f"{tag} = {value}"
-                    else:
-                        display_text = tag
-
-                    item_text = f"{tag}: {display_text}"
+                    item_text = self._format_result_display(result)
                     item = QListWidgetItem(item_text)
                     item.setData(Qt.ItemDataRole.UserRole, result)
                     results_list.addItem(item)
@@ -537,13 +544,18 @@ class PDFTemplateEditor(QDialog):
 
                     tag = result.get("tag", "")
                     attr_name = result.get("attribute", "")
+                    parent_hint = self._get_parent_hint(result)
 
                     if attr_name:
-                        new_name = f"{tag}_{attr_name}"
+                        base_name = f"{tag}_{attr_name}"
                     else:
-                        new_name = tag if tag else field.get("name", "Поле")
+                        base_name = tag if tag else field.get("name", "Поле")
 
-                    old_name = field.get("name", "Поле")
+                    if parent_hint:
+                        new_name = f"{parent_hint}_{base_name}"
+                    else:
+                        new_name = base_name
+
                     field["name"] = new_name
 
                     self.template_viewer.canvas.set_fields(self.fields)
@@ -750,6 +762,28 @@ class PDFTemplateEditor(QDialog):
             f"Загружено {len(extracted_fields)} полей из разметки файла.\nВы можете редактировать их при необходимости.",
         )
 
+    def _show_save_success(self, message: str = "Шаблон успешно сохранен"):
+        """Show success dialog with OK and Share buttons after template save."""
+        FORUM_URL = "https://forum.tax.nalog.ru/index.php?/topic/5133-programma-dlia-prosmotra-i-konvertirovaniia-faj/"
+
+        msg_box = QMessageBox(self)
+        msg_box.setWindowTitle("Успех")
+        msg_box.setText(
+            f"{message}\n\n"
+            "Поделитесь им на форуме forum.tax.nalog.ru/index.php?/topic/5133-programma-dlia-prosmotra-i-konvertirovaniia-faj/"
+        )
+        msg_box.setIcon(QMessageBox.Icon.Information)
+
+        ok_button = msg_box.addButton("OK", QMessageBox.ButtonRole.AcceptRole)
+        share_button = msg_box.addButton(
+            "Поделиться", QMessageBox.ButtonRole.ActionRole
+        )
+
+        msg_box.exec()
+
+        if msg_box.clickedButton() == share_button:
+            webbrowser.open(FORUM_URL)
+
     def _save_template(self):
         if not self.pdf_path or not os.path.exists(self.pdf_path):
             QMessageBox.warning(self, "Ошибка", "Необходимо загрузить шаблон (PDF/TIF)")
@@ -794,9 +828,7 @@ class PDFTemplateEditor(QDialog):
                         "JSON данные сохранены, но файл шаблона не обновлен.\n"
                         "Закройте файл и сохраните шаблон снова для обновления файла.",
                     )
-                    QMessageBox.information(
-                        self, "Успех", "Шаблон сохранен (JSON данные обновлены)"
-                    )
+                    self._show_save_success("Шаблон сохранен (JSON данные обновлены)")
                     self.accept()
                     return
 
@@ -817,7 +849,7 @@ class PDFTemplateEditor(QDialog):
                 )
                 return
 
-            QMessageBox.information(self, "Успех", "Шаблон сохранен")
+            self._show_save_success()
             self.accept()
         else:
             QMessageBox.warning(self, "Ошибка", "Не удалось сохранить шаблон")

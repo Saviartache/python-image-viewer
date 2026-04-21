@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QMessageBox,
     QFileDialog,
+    QStackedWidget,
 )
 
 from ..data_extractor import XMLDataExtractor
@@ -14,6 +15,7 @@ from ..template_manager import TemplateManager
 from ..editor.editor_dialog import PDFTemplateEditor
 from .filled_viewer import FilledViewer
 from .template_filler import TemplateFiller
+from .no_template_widget import NoTemplateWidget
 
 
 class XMLTemplateViewer(QWidget):
@@ -61,8 +63,17 @@ class XMLTemplateViewer(QWidget):
 
         layout.addLayout(header_layout)
 
+        self.stacked_widget = QStackedWidget()
+        
         self.filled_viewer = FilledViewer()
-        layout.addWidget(self.filled_viewer, 1)
+        self.stacked_widget.addWidget(self.filled_viewer)  # Index 0
+        
+        self.no_template_widget = NoTemplateWidget()
+        self.no_template_widget.create_template_requested.connect(self._on_create_template_requested)
+        self.no_template_widget.xml_file_changed.connect(self.load_xml_file)
+        self.stacked_widget.addWidget(self.no_template_widget)  # Index 1
+        
+        layout.addWidget(self.stacked_widget, 1)
 
         buttons_layout = QHBoxLayout()
         buttons_layout.addStretch()
@@ -83,8 +94,11 @@ class XMLTemplateViewer(QWidget):
         self.current_xml_file = abs_path
         XMLTemplateViewer._current_xml_file = abs_path
 
-        xml_data = XMLDataExtractor.extract_all_data(xml_file_path)
-        self.current_knd = xml_data.get("knd", "")
+        try:
+            xml_data = XMLDataExtractor.extract_all_data(xml_file_path)
+            self.current_knd = xml_data.get("knd", "")
+        except Exception:
+            self.current_knd = ""
 
         if self.current_knd:
             self.knd_label.setText(f"КНД: {self.current_knd}")
@@ -94,14 +108,20 @@ class XMLTemplateViewer(QWidget):
                     self.current_knd
                 )
                 self._fill_template()
+                self.stacked_widget.setCurrentIndex(0)
                 self._update_buttons_visibility(has_template=True)
             else:
                 self._update_buttons_visibility(has_template=False)
                 self.filled_viewer.clear()
-                self._show_no_template_message()
+                self.no_template_widget.clear()
+                self.no_template_widget.set_xml_file(self.current_xml_file)
+                self.no_template_widget._refresh_templates_list()
+                self.stacked_widget.setCurrentIndex(1)
         else:
             self.knd_label.setText("КНД: не определен")
             self._update_buttons_visibility(has_template=False, knd_defined=False)
+            self.stacked_widget.setCurrentIndex(1)
+            self.no_template_widget.set_xml_file(self.current_xml_file)
 
     def _update_buttons_visibility(self, has_template: bool, knd_defined: bool = True):
         if not knd_defined:
@@ -117,19 +137,48 @@ class XMLTemplateViewer(QWidget):
             self.delete_btn.setVisible(True)
             self.save_pdf_btn.setVisible(True)
         else:
-            self.create_template_btn.setVisible(True)
+            self.create_template_btn.setVisible(False)  # Hidden because NoTemplateWidget handles it
             self.templates_btn.setVisible(True)
             self.edit_template_btn.setVisible(False)
             self.delete_btn.setVisible(False)
             self.save_pdf_btn.setVisible(False)
 
-    def _show_no_template_message(self):
-        self.filled_viewer.show_message(
-            "Для данного КНД нет шаблона",
-            "Вы можете создать шаблон, нажав кнопку 'Создать шаблон'",
-        )
+    def _on_create_template_requested(self, xml_path, pdf_path):
+        if not xml_path or not os.path.exists(xml_path):
+             return
+
+        # Reload XML data to ensure we have the correct KND
+        self.load_xml_file(xml_path)
+        
+        if not self.current_knd:
+             QMessageBox.warning(self, "Ошибка", "Не удалось определить КНД из XML файла")
+             return
+             
+        # Check if template already exists (race condition or user loaded existing XML)
+        if self.template_manager.has_template(self.current_knd):
+             self.load_xml_file(xml_path)
+             return
+
+        editor = PDFTemplateEditor(self.current_knd, self.current_xml_file, self)
+        
+        # Load the PDF into the editor manually
+        if pdf_path and os.path.exists(pdf_path):
+            editor.pdf_path = pdf_path
+            try:
+                editor.template_viewer.load_template(pdf_path)
+            except Exception as e:
+                QMessageBox.warning(self, "Ошибка", f"Не удалось загрузить PDF: {e}")
+                return
+
+        if editor.exec():
+            self.current_template = self.template_manager.get_template(self.current_knd)
+            if self.current_template:
+                self._fill_template()
+                self.stacked_widget.setCurrentIndex(0)
+                self._update_buttons_visibility(has_template=True)
 
     def _create_template(self):
+        # Fallback or legacy method
         if not self.current_xml_file or not self.current_knd:
             return
 
@@ -144,6 +193,7 @@ class XMLTemplateViewer(QWidget):
             self.current_template = self.template_manager.get_template(self.current_knd)
             if self.current_template:
                 self._fill_template()
+                self.stacked_widget.setCurrentIndex(0)
                 self._update_buttons_visibility(has_template=True)
 
     def _fill_template(self):
@@ -159,11 +209,6 @@ class XMLTemplateViewer(QWidget):
         try:
             xml_data = XMLDataExtractor.extract_all_data(self.current_xml_file)
             fields = self.current_template.get("fields", [])
-
-            fields_with_xpath = [f for f in fields if f.get("xpath")]
-
-            for field in fields_with_xpath[:5]:
-                pass
 
             self.filled_pdf_path = TemplateFiller.fill_template(
                 template_path, self.current_xml_file, fields, xml_data
@@ -232,6 +277,7 @@ class XMLTemplateViewer(QWidget):
             self.current_template = self.template_manager.get_template(self.current_knd)
             if self.current_template:
                 self._fill_template()
+                self.stacked_widget.setCurrentIndex(0)
                 self._update_buttons_visibility(has_template=True)
 
     def _delete_template(self):
@@ -251,7 +297,10 @@ class XMLTemplateViewer(QWidget):
                 self.current_template = None
                 self._update_buttons_visibility(has_template=False)
                 self.filled_viewer.clear()
-                self._show_no_template_message()
+                self.no_template_widget.clear()
+                self.no_template_widget.set_xml_file(self.current_xml_file)
+                self.no_template_widget._refresh_templates_list()
+                self.stacked_widget.setCurrentIndex(1)
                 QMessageBox.information(self, "Успех", "Шаблон удален")
             else:
                 QMessageBox.warning(self, "Ошибка", "Не удалось удалить шаблон")
@@ -377,3 +426,5 @@ class XMLTemplateViewer(QWidget):
         self.filled_viewer.clear()
         self.knd_label.setText("КНД: -")
         self._update_buttons_visibility(has_template=False, knd_defined=False)
+        self.stacked_widget.setCurrentIndex(1)
+        self.no_template_widget.clear()

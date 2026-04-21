@@ -74,13 +74,13 @@ class TemplateCanvas(QWidget):
 
         for field in self.fields:
             xpath = field.get("xpath", "")
-            field_name = field.get("name", "")
+            cache_key = id(field)
 
             if not xpath:
                 continue
 
             if not xpath.startswith(".") and not xpath.startswith("/"):
-                self.field_values_cache[field_name] = xpath
+                self.field_values_cache[cache_key] = xpath
                 continue
 
             try:
@@ -89,13 +89,13 @@ class TemplateCanvas(QWidget):
                     self.xml_file_path, xpath, context
                 )
                 if value:
-                    self.field_values_cache[field_name] = str(value)
+                    self.field_values_cache[cache_key] = str(value)
             except Exception as e:
                 pass
 
     def _get_preview_text(self, field: Dict[str, Any]) -> Optional[str]:
-        field_name = field.get("name", "")
-        return self.field_values_cache.get(field_name)
+        cache_key = id(field)
+        return self.field_values_cache.get(cache_key)
 
     def set_pdf_pixmap(self, pixmap, original_pdf_size=None, display_scale=1.0):
         if isinstance(pixmap, QPixmap):
